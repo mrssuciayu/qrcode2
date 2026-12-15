@@ -1,0 +1,1302 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PresensiQR Real-Time — Sistem Kehadiran Kelas</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+  <style>
+    body { font-family: 'Plus Jakarta Sans', sans-serif; }
+    .font-mono-code { font-family: 'JetBrains Mono', monospace; }
+    @keyframes fadeSlideIn {
+      from { opacity: 0; transform: translateY(-8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .row-enter { animation: fadeSlideIn 0.35s ease-out; }
+    #qrcode img, #qrcode canvas {
+      margin: 0 auto;
+      border-radius: 12px;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+
+  <!-- ========================================================= -->
+  <!-- VIEW 1: TAMPILAN MAHASISWA (OTOMATIS SAAT SCAN QR CODE)   -->
+  <!-- ========================================================= -->
+  <div id="studentView" class="hidden min-h-screen bg-gradient-to-br from-indigo-900 via-slate-900 to-slate-950 text-white flex flex-col justify-center items-center p-4">
+    <div class="w-full max-w-md bg-white text-slate-800 rounded-3xl shadow-2xl overflow-hidden border border-slate-100">
+      <!-- Header Mahasiswa -->
+      <div class="bg-indigo-600 px-6 py-5 text-white">
+        <div class="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-indigo-200 mb-1">
+          <span>Presensi Perkuliahan</span>
+          <span id="stuSessionBadge" class="bg-indigo-800/80 px-2.5 py-0.5 rounded-full font-mono-code text-white">SESI</span>
+        </div>
+        <h1 id="stuCourseTitle" class="text-xl font-bold leading-snug">Mata Kuliah</h1>
+        <p id="stuMeetingText" class="text-sm text-indigo-100 mt-0.5">Pertemuan Kelas</p>
+      </div>
+
+      <!-- Body Form Presensi -->
+      <div class="p-6">
+        <!-- Alert jika mode lokal / belum terhubung -->
+        <div id="stuLocalBanner" class="hidden mb-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs leading-relaxed">
+          <strong>Mode Uji Coba Lokal:</strong> Tautan ini belum terhubung ke Google Sheets, sehingga data hanya tersimpan di perangkat ini.
+        </div>
+
+        <!-- Form Input NIM -->
+        <div id="stuFormContainer">
+          <label for="stuNimInput" class="block text-sm font-bold text-slate-700 mb-1.5">
+            Masukkan NIM Anda
+          </label>
+          <p class="text-xs text-slate-500 mb-3">
+            Sistem akan memverifikasi apakah NIM Anda terdaftar pada kelas ini.
+          </p>
+          <input
+            type="text"
+            id="stuNimInput"
+            placeholder="Contoh: 202401001"
+            autocomplete="off"
+            class="w-full px-4 py-3.5 rounded-xl border-2 border-slate-200 focus:border-indigo-600 focus:outline-none text-lg font-mono-code font-bold text-slate-900 transition"
+          />
+
+          <!-- Live Preview Nama jika daftar tersedia di URL/Cache -->
+          <div id="stuNamePreview" class="hidden mt-3 p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center gap-2.5">
+            <div class="w-8 h-8 rounded-full bg-emerald-600 text-white flex items-center justify-center font-bold text-sm shrink-0">✓</div>
+            <div>
+              <div class="text-[11px] font-semibold uppercase tracking-wider text-emerald-700">Mahasiswa Terdaftar</div>
+              <div id="stuPreviewNameText" class="text-sm font-bold text-slate-900"></div>
+            </div>
+          </div>
+
+          <div id="stuErrorBox" class="hidden mt-3 p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm font-medium"></div>
+
+          <button
+            id="stuSubmitBtn"
+            onclick="submitStudentCheckIn()"
+            class="mt-5 w-full bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] text-white font-bold py-3.5 px-5 rounded-xl shadow-lg shadow-indigo-600/25 transition flex items-center justify-center gap-2 text-base"
+          >
+            <span>Konfirmasi Hadir</span>
+          </button>
+        </div>
+
+        <!-- Bukti Berhasil Hadir -->
+        <div id="stuSuccessContainer" class="hidden text-center py-3">
+          <div class="w-16 h-16 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto mb-3 text-3xl font-extrabold">
+            ✓
+          </div>
+          <span class="inline-block px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold uppercase tracking-wider mb-2">
+            Kehadiran Tercatat
+          </span>
+          <h2 id="stuSuccessName" class="text-xl font-extrabold text-slate-900">Nama Mahasiswa</h2>
+          <p id="stuSuccessNim" class="font-mono-code text-sm text-slate-500 mt-0.5">NIM</p>
+
+          <div class="mt-5 bg-slate-50 rounded-2xl p-4 border border-slate-200 text-left space-y-2 text-sm">
+            <div class="flex justify-between">
+              <span class="text-slate-500">Waktu Scan</span>
+              <span id="stuSuccessTime" class="font-mono-code font-bold text-slate-800">08:00:00</span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-slate-500">Kode Sesi</span>
+              <span id="stuSuccessSession" class="font-mono-code font-semibold text-slate-800">KLS-001</span>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-slate-500">Status</span>
+              <span class="font-bold text-emerald-600">Hadir (Terverifikasi)</span>
+            </div>
+          </div>
+
+          <p class="mt-4 text-xs text-slate-400">
+            Perangkat ini telah dikunci untuk sesi ini guna mencegah titip absen. Anda dapat menutup halaman ini.
+          </p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- VIEW 2: TAMPILAN PROYEKTOR DOSEN                          -->
+  <!-- ========================================================= -->
+  <div id="lecturerView" class="min-h-screen flex flex-col">
+    <!-- Top Navbar -->
+    <header class="bg-white border-b border-slate-200 sticky top-0 z-30">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 py-3.5 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-3">
+          <div class="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center font-extrabold text-lg shadow-sm">
+            QR
+          </div>
+          <div>
+            <div class="flex items-center gap-2">
+              <h1 class="font-extrabold text-slate-900 text-base sm:text-lg tracking-tight">PresensiQR Real-Time</h1>
+              <span id="connectionBadge" class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">
+                <span class="w-2 h-2 rounded-full bg-amber-500"></span>
+                Belum Terhubung Cloud
+              </span>
+            </div>
+            <p class="text-xs text-slate-500">Tampilkan di proyektor — Mahasiswa scan langsung dari kamera HP</p>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-2 flex-wrap">
+          <button onclick="toggleSound()" id="soundBtn" class="px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700 transition">
+            Suara: ON
+          </button>
+          <button onclick="openSetupModal()" class="px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold transition flex items-center gap-1.5">
+            <span>⚙️ Hubungkan Google Sheets & Panduan</span>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Warning Banner if running on blob/file or without API URL -->
+    <div id="envWarningBanner" class="bg-amber-50 border-b border-amber-200 px-4 py-2.5 text-xs text-amber-900">
+      <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <strong>Info Penting:</strong> Agar QR Code bisa di-scan oleh HP mahasiswa dan muncul otomatis di layar ini, unggah file <code class="bg-amber-100 px-1.5 py-0.5 rounded font-mono-code">index.html</code> ini ke <strong>Netlify Drop</strong> dan masukkan URL <strong>Google Apps Script</strong> pada tombol pengaturan di kanan atas.
+        </div>
+        <button onclick="openSetupModal()" class="underline font-bold text-amber-950 hover:text-indigo-700 shrink-0">
+          Lihat Langkah 3 Menit →
+        </button>
+      </div>
+    </div>
+
+    <!-- Main Content Grid -->
+    <main class="max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6 flex-1">
+      
+      <!-- KOLOM KIRI: LAYAR QR CODE PROYEKTOR (5 KOLOM) -->
+      <section class="lg:col-span-5 flex flex-col gap-5">
+        <div class="bg-white rounded-3xl shadow-sm border border-slate-200 p-6 flex flex-col items-center text-center">
+          <!-- Editable Course & Meeting -->
+          <div class="w-full grid grid-cols-1 sm:grid-cols-3 gap-2 mb-5 text-left">
+            <div class="sm:col-span-2">
+              <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1">Mata Kuliah</label>
+              <input
+                type="text"
+                id="courseInput"
+                value="Bahasa Inggris Profesional"
+                onchange="saveCourseSettings()"
+                class="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-bold text-slate-800 focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1">Pertemuan</label>
+              <input
+                type="text"
+                id="meetingInput"
+                value="Pertemuan 1"
+                onchange="saveCourseSettings()"
+                class="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm font-bold text-slate-800 focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <!-- Session Status Pill -->
+          <div class="w-full flex items-center justify-between bg-slate-50 px-4 py-2.5 rounded-2xl border border-slate-200 mb-5">
+            <div class="text-left">
+              <span class="text-[11px] font-semibold text-slate-400 block">KODE SESI AKTIF</span>
+              <span id="sessionCodeText" class="font-mono-code font-extrabold text-indigo-600 text-base">KLS-001</span>
+            </div>
+            <button
+              id="sessionLockBtn"
+              onclick="toggleSessionLock()"
+              class="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-emerald-100 text-emerald-800 hover:bg-emerald-200 transition"
+            >
+              ● Sesi Dibuka
+            </button>
+          </div>
+
+          <!-- QR Code Box -->
+          <div class="p-4 bg-white rounded-3xl border-2 border-dashed border-indigo-200 shadow-inner mb-4">
+            <div id="qrcode" class="w-[240px] h-[240px] flex items-center justify-center"></div>
+          </div>
+
+          <p class="text-sm font-semibold text-slate-700">Scan QR Code ini menggunakan kamera HP</p>
+          <p id="qrTargetUrlPreview" class="text-[11px] font-mono-code text-slate-400 mt-1 break-all max-w-xs line-clamp-2"></p>
+
+          <!-- Action Buttons under QR -->
+          <div class="w-full grid grid-cols-2 gap-2.5 mt-5 pt-5 border-t border-slate-100">
+            <button
+              onclick="generateNewSession()"
+              class="px-3.5 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-bold text-slate-700 transition"
+            >
+              🔄 Sesi Baru
+            </button>
+            <button
+              onclick="openStudentSimulation()"
+              class="px-3.5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-xs font-bold text-white transition"
+            >
+              📱 Uji Coba Tampilan HP
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- KOLOM KANAN: MONITORING LIVE & DAFTAR MAHASISWA (7 KOLOM) -->
+      <section class="lg:col-span-7 flex flex-col gap-5">
+        <!-- KPI Cards -->
+        <div class="grid grid-cols-3 gap-3 sm:gap-4">
+          <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm">
+            <div class="text-xs font-semibold text-slate-500">Total Mahasiswa</div>
+            <div id="statTotal" class="text-2xl sm:text-3xl font-extrabold text-slate-900 mt-1">20</div>
+          </div>
+          <div class="bg-white rounded-2xl p-4 border border-emerald-200 shadow-sm bg-emerald-50/30">
+            <div class="text-xs font-semibold text-emerald-700 flex items-center gap-1.5">
+              <span class="w-2 h-2 rounded-full bg-emerald-500 animate-ping"></span>
+              Sudah Hadir
+            </div>
+            <div id="statPresent" class="text-2xl sm:text-3xl font-extrabold text-emerald-600 mt-1">0</div>
+          </div>
+          <div class="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm">
+            <div class="text-xs font-semibold text-slate-500">Belum Hadir</div>
+            <div id="statAbsent" class="text-2xl sm:text-3xl font-extrabold text-slate-700 mt-1">20</div>
+          </div>
+        </div>
+
+        <!-- Tabs & Content Card -->
+        <div class="bg-white rounded-3xl border border-slate-200 shadow-sm flex-1 flex flex-col overflow-hidden">
+          <!-- Tab Header -->
+          <div class="px-5 pt-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex gap-2">
+              <button
+                id="tabLiveBtn"
+                onclick="switchTab('live')"
+                class="px-4 py-2.5 text-sm font-bold border-b-2 border-indigo-600 text-indigo-600 transition"
+              >
+                Kehadiran Live
+              </button>
+              <button
+                id="tabStudentsBtn"
+                onclick="switchTab('students')"
+                class="px-4 py-2.5 text-sm font-bold border-b-2 border-transparent text-slate-500 hover:text-slate-800 transition"
+              >
+                Data Mahasiswa (<span id="tabStudentCount">20</span>)
+              </button>
+            </div>
+
+            <div class="pb-2 flex items-center gap-2">
+              <button
+                onclick="manualRefresh()"
+                id="refreshBtn"
+                class="px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-600 transition"
+                title="Muat ulang data sekarang"
+              >
+                ↻ Refresh
+              </button>
+              <button
+                onclick="exportToExcel()"
+                class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition shadow-sm"
+              >
+                ⬇ Unduh Excel (.xlsx)
+              </button>
+            </div>
+          </div>
+
+          <!-- TAB 1: KEHADIRAN LIVE -->
+          <div id="livePanel" class="p-5 flex-1 flex flex-col">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <input
+                type="text"
+                id="searchAttendanceInput"
+                oninput="renderAttendanceTable()"
+                placeholder="Cari nama atau NIM mahasiswa..."
+                class="px-3.5 py-2 rounded-xl border border-slate-200 text-sm w-full sm:w-64 focus:border-indigo-500 focus:outline-none"
+              />
+              <span id="lastSyncText" class="text-xs text-slate-400">Menunggu data scan...</span>
+            </div>
+
+            <div class="overflow-x-auto flex-1">
+              <table class="w-full text-left border-collapse">
+                <thead>
+                  <tr class="border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    <th class="py-2.5 px-3">No</th>
+                    <th class="py-2.5 px-3">NIM</th>
+                    <th class="py-2.5 px-3">Nama Mahasiswa</th>
+                    <th class="py-2.5 px-3">Waktu Scan</th>
+                    <th class="py-2.5 px-3 text-right">Status</th>
+                  </tr>
+                </thead>
+                <tbody id="attendanceTableBody" class="divide-y divide-slate-100 text-sm">
+                  <!-- Rows populated by JS -->
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- TAB 2: DATA MAHASISWA (WHITELIST) -->
+          <div id="studentsPanel" class="hidden p-5 flex-1 flex flex-col">
+            <!-- Form Tambah Mahasiswa -->
+            <div class="bg-slate-50 p-4 rounded-2xl border border-slate-200 mb-4">
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <span class="text-xs font-bold uppercase tracking-wider text-slate-600">Tambah / Kelola Daftar Mahasiswa</span>
+                <div class="flex gap-2">
+                  <button onclick="openBulkModal()" class="px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-xs font-bold text-slate-700">
+                    📋 Paste dari Excel
+                  </button>
+                  <button onclick="clearAllStudents()" class="px-3 py-1.5 rounded-lg bg-white border border-rose-200 hover:bg-rose-50 text-xs font-bold text-rose-600">
+                    Hapus Semua
+                  </button>
+                </div>
+              </div>
+
+              <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                <input
+                  type="text"
+                  id="newNimInput"
+                  placeholder="NIM (misal: 202401021)"
+                  class="sm:col-span-4 px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm font-mono-code focus:border-indigo-500 focus:outline-none"
+                />
+                <input
+                  type="text"
+                  id="newNameInput"
+                  placeholder="Nama Lengkap Mahasiswa"
+                  class="sm:col-span-5 px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm focus:border-indigo-500 focus:outline-none"
+                />
+                <button
+                  onclick="addStudent()"
+                  class="sm:col-span-3 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition"
+                >
+                  + Tambah
+                </button>
+              </div>
+            </div>
+
+            <!-- Sync to Google Sheets button -->
+            <div class="flex items-center justify-between gap-2 mb-3">
+              <span class="text-xs text-slate-500">Hanya NIM pada daftar ini yang bisa melakukan presensi.</span>
+              <button
+                onclick="syncStudentsToCloud()"
+                id="syncStudentsBtn"
+                class="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition"
+              >
+                ☁️ Simpan Daftar ke Google Sheets
+              </button>
+            </div>
+
+            <div class="overflow-x-auto max-h-[340px] overflow-y-auto border border-slate-100 rounded-2xl">
+              <table class="w-full text-left border-collapse">
+                <thead class="bg-slate-50 sticky top-0">
+                  <tr class="border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                    <th class="py-2.5 px-3">No</th>
+                    <th class="py-2.5 px-3">NIM</th>
+                    <th class="py-2.5 px-3">Nama Mahasiswa</th>
+                    <th class="py-2.5 px-3 text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody id="studentsTableBody" class="divide-y divide-slate-100 text-sm">
+                  <!-- Populated by JS -->
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- MODAL 1: SETUP GOOGLE SHEETS & PANDUAN DEPLOY             -->
+  <!-- ========================================================= -->
+  <div id="setupModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+    <div class="bg-white rounded-3xl max-w-2xl w-full shadow-2xl border border-slate-200 overflow-hidden my-8">
+      <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
+        <h2 class="font-bold text-base sm:text-lg">⚙️ Hubungkan ke Google Sheets (Gratis & Real-Time)</h2>
+        <button onclick="closeSetupModal()" class="text-slate-400 hover:text-white text-xl font-bold px-2">&times;</button>
+      </div>
+
+      <div class="p-6 space-y-5 max-h-[80vh] overflow-y-auto text-sm text-slate-700">
+        <!-- Input API URL -->
+        <div class="p-4 rounded-2xl bg-indigo-50 border border-indigo-200">
+          <label class="block font-bold text-indigo-950 mb-1">Tempel URL Web App Google Apps Script Anda di sini:</label>
+          <div class="flex flex-col sm:flex-row gap-2 mt-2">
+            <input
+              type="url"
+              id="apiUrlInput"
+              placeholder="https://script.google.com/macros/s/AKfycb.../exec"
+              class="flex-1 px-3.5 py-2.5 rounded-xl border border-indigo-300 bg-white text-xs font-mono-code focus:outline-none focus:border-indigo-600"
+            />
+            <button onclick="saveApiUrl()" class="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs shrink-0">
+              Simpan & Hubungkan
+            </button>
+          </div>
+          <p id="apiStatusFeedback" class="text-xs text-indigo-700 mt-2"></p>
+        </div>
+
+        <!-- Langkah-langkah -->
+        <div class="space-y-3">
+          <h3 class="font-extrabold text-slate-900 text-base">Cara Mendapatkan URL di Atas (Cukup 1 Kali):</h3>
+          <ol class="list-decimal pl-5 space-y-2 text-xs sm:text-sm leading-relaxed">
+            <li>Buka <strong>sheets.new</strong> di browser untuk membuat Google Sheets baru.</li>
+            <li>Klik menu <strong>Extensions (Ekstensi) &gt; Apps Script</strong>.</li>
+            <li>Hapus semua kode yang ada di editor, lalu tempel kode di bawah ini:</li>
+          </ol>
+
+          <div class="relative">
+            <button
+              onclick="copyAppsScriptCode()"
+              id="copyScriptBtn"
+              class="absolute top-2.5 right-2.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow"
+            >
+              Salin Kode Script
+            </button>
+            <pre id="appsScriptCodeBlock" class="bg-slate-900 text-slate-100 p-4 rounded-2xl text-[11px] font-mono-code overflow-x-auto max-h-48 leading-relaxed"></pre>
+          </div>
+
+          <ol start="4" class="list-decimal pl-5 space-y-2 text-xs sm:text-sm leading-relaxed">
+            <li>Klik tombol <strong>Deploy &gt; New deployment</strong>.</li>
+            <li>Pada ikon roda gigi (Select type), pilih <strong>Web app</strong>.</li>
+            <li>Atur <strong>Execute as: Me</strong> dan <strong>Who has access: Anyone</strong>, lalu klik <strong>Deploy</strong> (klik <em>Authorize access</em> jika diminta).</li>
+            <li>Salin <strong>Web app URL</strong> (berawalan <code class="bg-slate-100 px-1 rounded">https://script.google.com/macros/s/.../exec</code>) dan tempel pada kolom di atas.</li>
+            <li>Terakhir, unggah file <code class="bg-slate-100 px-1 rounded">index.html</code> ini ke <strong>app.netlify.com/drop</strong> agar mendapat tautan publik <code class="bg-slate-100 px-1 rounded">https://...</code> yang bisa di-scan HP mahasiswa.</li>
+          </ol>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================= -->
+  <!-- MODAL 2: BULK PASTE DARI EXCEL                            -->
+  <!-- ========================================================= -->
+  <div id="bulkModal" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-white rounded-3xl max-w-lg w-full shadow-2xl border border-slate-200 overflow-hidden">
+      <div class="px-6 py-4 bg-slate-900 text-white flex items-center justify-between">
+        <h2 class="font-bold text-base">📋 Impor Daftar Mahasiswa dari Excel</h2>
+        <button onclick="closeBulkModal()" class="text-slate-400 hover:text-white text-xl font-bold">&times;</button>
+      </div>
+      <div class="p-6 space-y-3">
+        <p class="text-xs text-slate-600 leading-relaxed">
+          Salin (Copy) 2 kolom dari Excel Anda (<strong>Kolom 1: NIM</strong>, <strong>Kolom 2: Nama Mahasiswa</strong>), lalu tempel (Paste) pada kotak di bawah ini:
+        </p>
+        <textarea
+          id="bulkTextarea"
+          rows="7"
+          placeholder="202401001&#9;Aulia Rahma&#10;202401002&#9;Muhammad Fadli&#10;202401003&#9;Siti Nurhaliza"
+          class="w-full p-3 rounded-xl border border-slate-300 text-xs font-mono-code focus:border-indigo-500 focus:outline-none"
+        ></textarea>
+        <div class="flex justify-end gap-2 pt-2">
+          <button onclick="closeBulkModal()" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600">Batal</button>
+          <button onclick="processBulkImport()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold">Impor Sekarang</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================
+    // KODE GOOGLE APPS SCRIPT (UNTUK DISALIN USER)
+    // =========================================================
+    const APPS_SCRIPT_TEMPLATE = `function doGet(e) { return handleRequest(e); }
+function doPost(e) { return handleRequest(e); }
+
+function handleRequest(e) {
+  var lock = LockService.getScriptLock();
+  lock.tryLock(10000);
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var sheetMhs = getOrCreateSheet(ss, 'Mahasiswa', ['NIM', 'Nama']);
+    var sheetPresensi = getOrCreateSheet(ss, 'Presensi', ['Timestamp', 'Sesi', 'MataKuliah', 'NIM', 'Nama', 'Status']);
+    var sheetConfig = getOrCreateSheet(ss, 'Konfigurasi', ['Key', 'Value']);
+
+    var params = (e && e.parameter) ? e.parameter : {};
+    var body = {};
+    if (e && e.postData && e.postData.contents) {
+      try { body = JSON.parse(e.postData.contents); } catch (err) {}
+    }
+
+    var action = body.action || params.action || 'status';
+
+    if (action === 'syncStudents') {
+      var students = body.students || [];
+      sheetMhs.clearContents();
+      sheetMhs.appendRow(['NIM', 'Nama']);
+      if (students.length > 0) {
+        var rows = students.map(function(s) { return [String(s.nim).trim(), String(s.nama).trim()]; });
+        sheetMhs.getRange(2, 1, rows.length, 2).setValues(rows);
+      }
+      if (body.session) {
+        setConfig(sheetConfig, 'active_session', body.session);
+        setConfig(sheetConfig, 'session_status', body.sessionStatus || 'OPEN');
+        setConfig(sheetConfig, 'course_name', body.courseName || '');
+      }
+      return jsonResponse({ ok: true, count: students.length });
+    }
+
+    if (action === 'setSessionStatus') {
+      setConfig(sheetConfig, 'active_session', body.session || '');
+      setConfig(sheetConfig, 'session_status', body.status || 'OPEN');
+      if (body.courseName) setConfig(sheetConfig, 'course_name', body.courseName);
+      return jsonResponse({ ok: true });
+    }
+
+    if (action === 'getLive') {
+      var session = params.session || '';
+      var mhsData = sheetMhs.getDataRange().getValues();
+      var students = [];
+      for (var i = 1; i < mhsData.length; i++) {
+        if (mhsData[i][0]) {
+          students.push({ nim: String(mhsData[i][0]).trim(), nama: String(mhsData[i][1]).trim() });
+        }
+      }
+      var presData = sheetPresensi.getDataRange().getValues();
+      var attendance = [];
+      for (var j = 1; j < presData.length; j++) {
+        if (!session || String(presData[j][1]).trim() === String(session).trim()) {
+          attendance.push({
+            timestamp: String(presData[j][0]),
+            session: String(presData[j][1]),
+            course: String(presData[j][2]),
+            nim: String(presData[j][3]).trim(),
+            nama: String(presData[j][4]).trim(),
+            status: String(presData[j][5] || 'Hadir')
+          });
+        }
+      }
+      return jsonResponse({
+        ok: true,
+        students: students,
+        attendance: attendance,
+        sessionStatus: getConfig(sheetConfig, 'session_status') || 'OPEN'
+      });
+    }
+
+    if (action === 'checkin') {
+      var session = String(body.session || '').trim();
+      var nim = String(body.nim || '').trim();
+      var course = String(body.course || '').trim();
+
+      if (getConfig(sheetConfig, 'session_status') === 'CLOSED') {
+        return jsonResponse({ ok: false, error: 'Sesi presensi sudah ditutup oleh dosen.' });
+      }
+
+      var mhsData = sheetMhs.getDataRange().getValues();
+      var foundName = null;
+      for (var i = 1; i < mhsData.length; i++) {
+        if (String(mhsData[i][0]).trim().toLowerCase() === nim.toLowerCase()) {
+          foundName = String(mhsData[i][1]).trim();
+          nim = String(mhsData[i][0]).trim();
+          break;
+        }
+      }
+
+      if (!foundName) {
+        return jsonResponse({ ok: false, error: 'NIM "' + nim + '" tidak terdaftar pada kelas ini.' });
+      }
+
+      var presData = sheetPresensi.getDataRange().getValues();
+      for (var j = 1; j < presData.length; j++) {
+        if (String(presData[j][1]).trim() === session && String(presData[j][3]).trim().toLowerCase() === nim.toLowerCase()) {
+          return jsonResponse({
+            ok: false,
+            alreadyCheckedIn: true,
+            nama: foundName,
+            nim: nim,
+            timestamp: String(presData[j][0]),
+            error: 'NIM ini sudah tercatat hadir pada sesi ini.'
+          });
+        }
+      }
+
+      var now = Utilities.formatDate(new Date(), Session.getScriptTimeZone() || 'Asia/Makassar', 'HH:mm:ss');
+      sheetPresensi.appendRow([now, session, course, nim, foundName, 'Hadir']);
+      return jsonResponse({ ok: true, nama: foundName, nim: nim, timestamp: now });
+    }
+
+    return jsonResponse({ ok: true, message: 'PresensiQR API Active' });
+  } catch (err) {
+    return jsonResponse({ ok: false, error: err.toString() });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function getOrCreateSheet(ss, name, headers) {
+  var sheet = ss.getSheetByName(name);
+  if (!sheet) {
+    sheet = ss.insertSheet(name);
+    sheet.appendRow(headers);
+    sheet.getRange(1, 1, 1, headers.length).setFontWeight('bold');
+  }
+  return sheet;
+}
+
+function getConfig(sheet, key) {
+  var data = sheet.getDataRange().getValues();
+  for (var i = 1; i < data.length; i++) {
+    if (String(data[i][0]) === key) return String(data[i][1]);
+  }
+  return '';
+}
+
+function setConfig(sheet, key, value) {
+  var data = sheet.getDataRange().getValues();
+  for (var i = 1; i < data.length; i++) {
+    if (String(data[i][0]) === key) {
+      sheet.getRange(i + 1, 2).setValue(value);
+      return;
+    }
+  }
+  sheet.appendRow([key, value]);
+}
+
+function jsonResponse(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}`;
+
+    // =========================================================
+    // DEFAULT DATA 20 MAHASISWA (CONTOH AWAL)
+    // =========================================================
+    const DEFAULT_STUDENTS = [
+      { nim: "202401001", nama: "Andi Muh. Farhan" },
+      { nim: "202401002", nama: "Nurul Aulia Putri" },
+      { nim: "202401003", nama: "Muhammad Rizky Pratama" },
+      { nim: "202401004", nama: "Siti Khadijah" },
+      { nim: "202401005", nama: "Ahmad Fauzan" },
+      { nim: "202401006", nama: "Dian Purnama Sari" },
+      { nim: "202401007", nama: "Reza Mahendra" },
+      { nim: "202401008", nama: "Fitriani Ramadhani" },
+      { nim: "202401009", nama: "Ilham Saputra" },
+      { nim: "202401010", nama: "Nadia Safitri" },
+      { nim: "202401011", nama: "Fajar Nugraha" },
+      { nim: "202401012", nama: "Aisyah Humaira" },
+      { nim: "202401013", nama: "Hendra Wijaya" },
+      { nim: "202401014", nama: "Rina Marlina" },
+      { nim: "202401015", nama: "Bayu Setiawan" },
+      { nim: "202401016", nama: "Putri Maharani" },
+      { nim: "202401017", nama: "Arif Hidayat" },
+      { nim: "202401018", nama: "Sri Wahyuni" },
+      { nim: "202401019", nama: "Dimas Anggara" },
+      { nim: "202401020", nama: "Zahra Amalia" }
+    ];
+
+    // =========================================================
+    // STATE MANAGEMENT
+    // =========================================================
+    let state = {
+      apiUrl: localStorage.getItem('pqr_api_url') || '',
+      courseName: localStorage.getItem('pqr_course') || 'Bahasa Inggris Profesional',
+      meetingName: localStorage.getItem('pqr_meeting') || 'Pertemuan 1',
+      sessionCode: localStorage.getItem('pqr_session') || generateSessionCode(),
+      sessionStatus: localStorage.getItem('pqr_status') || 'OPEN',
+      students: JSON.parse(localStorage.getItem('pqr_students') || 'null') || DEFAULT_STUDENTS,
+      attendance: JSON.parse(localStorage.getItem('pqr_attendance') || '[]'),
+      soundEnabled: true,
+      pollInterval: null
+    };
+
+    function generateSessionCode() {
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      let code = 'KLS-';
+      for (let i = 0; i < 5; i++) code += chars.charAt(Math.floor(Math.random() * chars.length));
+      return code;
+    }
+
+    // =========================================================
+    // INITIALIZATION & ROUTING (DOSEN VS MAHASISWA)
+    // =========================================================
+    window.addEventListener('DOMContentLoaded', () => {
+      document.getElementById('appsScriptCodeBlock').textContent = APPS_SCRIPT_TEMPLATE;
+      const urlParams = new URLSearchParams(window.location.search);
+      const scanSession = urlParams.get('session');
+
+      if (scanSession) {
+        initStudentMode(urlParams);
+      } else {
+        initLecturerMode();
+      }
+    });
+
+    // =========================================================
+    // MODE MAHASISWA (SCAN QR)
+    // =========================================================
+    let studentScanConfig = {
+      session: '',
+      apiUrl: '',
+      course: '',
+      meeting: ''
+    };
+
+    function initStudentMode(params) {
+      document.getElementById('lecturerView').classList.add('hidden');
+      document.getElementById('studentView').classList.remove('hidden');
+
+      studentScanConfig.session = params.get('session') || '';
+      studentScanConfig.apiUrl = params.get('api') || localStorage.getItem('pqr_api_url') || '';
+      studentScanConfig.course = params.get('course') || 'Perkuliahan';
+      studentScanConfig.meeting = params.get('meeting') || 'Pertemuan Kelas';
+
+      document.getElementById('stuSessionBadge').textContent = studentScanConfig.session;
+      document.getElementById('stuCourseTitle').textContent = studentScanConfig.course;
+      document.getElementById('stuMeetingText').textContent = studentScanConfig.meeting;
+
+      if (!studentScanConfig.apiUrl) {
+        document.getElementById('stuLocalBanner').classList.remove('hidden');
+      }
+
+      // Cek apakah perangkat ini sudah absen pada sesi ini (Device Lock)
+      const deviceLockKey = 'pqr_checked_' + studentScanConfig.session;
+      const savedReceipt = localStorage.getItem(deviceLockKey);
+      if (savedReceipt) {
+        try {
+          const data = JSON.parse(savedReceipt);
+          showStudentSuccess(data.nama, data.nim, data.timestamp, studentScanConfig.session);
+          return;
+        } catch (e) {}
+      }
+
+      // Live preview NIM jika daftar mahasiswa tersedia di localStorage (uji coba lokal)
+      const nimInput = document.getElementById('stuNimInput');
+      nimInput.addEventListener('input', () => {
+        const val = nimInput.value.trim().toLowerCase();
+        const match = state.students.find(s => s.nim.toLowerCase() === val);
+        const previewBox = document.getElementById('stuNamePreview');
+        if (match && val.length >= 4) {
+          document.getElementById('stuPreviewNameText').textContent = match.nama;
+          previewBox.classList.remove('hidden');
+        } else {
+          previewBox.classList.add('hidden');
+        }
+      });
+    }
+
+    async function submitStudentCheckIn() {
+      const nimInput = document.getElementById('stuNimInput');
+      const errorBox = document.getElementById('stuErrorBox');
+      const btn = document.getElementById('stuSubmitBtn');
+      const nim = nimInput.value.trim();
+
+      errorBox.classList.add('hidden');
+      if (!nim) {
+        errorBox.textContent = 'Silakan masukkan NIM Anda terlebih dahulu.';
+        errorBox.classList.remove('hidden');
+        return;
+      }
+
+      btn.disabled = true;
+      btn.innerHTML = '<span>Memverifikasi NIM...</span>';
+
+      // JIKA TERHUBUNG KE GOOGLE SHEETS
+      if (studentScanConfig.apiUrl) {
+        try {
+          const res = await fetch(studentScanConfig.apiUrl, {
+            method: 'POST',
+            body: JSON.stringify({
+              action: 'checkin',
+              session: studentScanConfig.session,
+              nim: nim,
+              course: studentScanConfig.course + ' (' + studentScanConfig.meeting + ')'
+            })
+          });
+          const data = await res.json();
+          if (data.ok) {
+            const receipt = { nama: data.nama, nim: data.nim, timestamp: data.timestamp };
+            localStorage.setItem('pqr_checked_' + studentScanConfig.session, JSON.stringify(receipt));
+            showStudentSuccess(data.nama, data.nim, data.timestamp, studentScanConfig.session);
+          } else {
+            errorBox.textContent = data.error || 'Gagal mencatat presensi.';
+            errorBox.classList.remove('hidden');
+          }
+        } catch (err) {
+          errorBox.textContent = 'Gagal terhubung ke server presensi. Periksa koneksi internet Anda.';
+          errorBox.classList.remove('hidden');
+        } finally {
+          btn.disabled = false;
+          btn.innerHTML = '<span>Konfirmasi Hadir</span>';
+        }
+        return;
+      }
+
+      // FALLBACK MODE LOKAL (UNTUK UJI COBA DI LAPTOP YANG SAMA)
+      const found = state.students.find(s => s.nim.toLowerCase() === nim.toLowerCase());
+      if (!found) {
+        errorBox.textContent = 'NIM "' + nim + '" tidak terdaftar pada daftar mahasiswa kelas ini.';
+        errorBox.classList.remove('hidden');
+        btn.disabled = false;
+        btn.innerHTML = '<span>Konfirmasi Hadir</span>';
+        return;
+      }
+
+      const existing = state.attendance.find(a => a.session === studentScanConfig.session && a.nim.toLowerCase() === nim.toLowerCase());
+      if (existing) {
+        errorBox.textContent = 'NIM ini sudah tercatat hadir pada sesi ini.';
+        errorBox.classList.remove('hidden');
+        btn.disabled = false;
+        btn.innerHTML = '<span>Konfirmasi Hadir</span>';
+        return;
+      }
+
+      const now = new Date().toTimeString().split(' ')[0];
+      const record = {
+        timestamp: now,
+        session: studentScanConfig.session,
+        course: studentScanConfig.course,
+        nim: found.nim,
+        nama: found.nama,
+        status: 'Hadir'
+      };
+      state.attendance.push(record);
+      localStorage.setItem('pqr_attendance', JSON.stringify(state.attendance));
+      localStorage.setItem('pqr_checked_' + studentScanConfig.session, JSON.stringify(record));
+      showStudentSuccess(found.nama, found.nim, now, studentScanConfig.session);
+    }
+
+    function showStudentSuccess(nama, nim, timestamp, session) {
+      document.getElementById('stuFormContainer').classList.add('hidden');
+      document.getElementById('stuSuccessContainer').classList.remove('hidden');
+      document.getElementById('stuSuccessName').textContent = nama;
+      document.getElementById('stuSuccessNim').textContent = 'NIM: ' + nim;
+      document.getElementById('stuSuccessTime').textContent = timestamp;
+      document.getElementById('stuSuccessSession').textContent = session;
+    }
+
+    // =========================================================
+    // MODE PROYEKTOR DOSEN
+    // =========================================================
+    function initLecturerMode() {
+      document.getElementById('courseInput').value = state.courseName;
+      document.getElementById('meetingInput').value = state.meetingName;
+      document.getElementById('sessionCodeText').textContent = state.sessionCode;
+      document.getElementById('apiUrlInput').value = state.apiUrl;
+
+      updateConnectionUI();
+      updateSessionLockUI();
+      renderStudentsTable();
+      renderAttendanceTable();
+      renderQRCode();
+
+      // Polling otomatis setiap 3 detik
+      if (state.apiUrl) {
+        fetchLiveAttendance();
+      }
+      state.pollInterval = setInterval(() => {
+        if (state.apiUrl) {
+          fetchLiveAttendance();
+        } else {
+          // Sinkronisasi antar-tab lokal untuk uji coba
+          const latestLocal = JSON.parse(localStorage.getItem('pqr_attendance') || '[]');
+          if (latestLocal.length !== state.attendance.length) {
+            if (latestLocal.length > state.attendance.length) playChime();
+            state.attendance = latestLocal;
+            renderAttendanceTable();
+          }
+        }
+      }, 3000);
+    }
+
+    function getBaseUrl() {
+      return window.location.origin + window.location.pathname;
+    }
+
+    function buildCheckInUrl() {
+      const url = new URL(getBaseUrl());
+      url.searchParams.set('session', state.sessionCode);
+      url.searchParams.set('course', state.courseName);
+      url.searchParams.set('meeting', state.meetingName);
+      if (state.apiUrl) {
+        url.searchParams.set('api', state.apiUrl);
+      }
+      return url.toString();
+    }
+
+    function renderQRCode() {
+      const qrContainer = document.getElementById('qrcode');
+      qrContainer.innerHTML = '';
+      const targetUrl = buildCheckInUrl();
+      document.getElementById('qrTargetUrlPreview').textContent = targetUrl;
+
+      new QRCode(qrContainer, {
+        text: targetUrl,
+        width: 230,
+        height: 230,
+        colorDark: "#0f172a",
+        colorLight: "#ffffff",
+        correctLevel: QRCode.CorrectLevel.M
+      });
+    }
+
+    function updateConnectionUI() {
+      const badge = document.getElementById('connectionBadge');
+      const banner = document.getElementById('envWarningBanner');
+      const isHttps = window.location.protocol === 'https:' || window.location.protocol === 'http:';
+
+      if (state.apiUrl) {
+        badge.className = 'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800';
+        badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-emerald-500"></span> Terhubung Google Sheets';
+        if (isHttps && !window.location.href.startsWith('blob:')) {
+          banner.classList.add('hidden');
+        }
+      } else {
+        badge.className = 'inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800';
+        badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-amber-500"></span> Mode Lokal (Belum Terhubung)';
+        banner.classList.remove('hidden');
+      }
+    }
+
+    function saveCourseSettings() {
+      state.courseName = document.getElementById('courseInput').value.trim() || 'Mata Kuliah';
+      state.meetingName = document.getElementById('meetingInput').value.trim() || 'Pertemuan 1';
+      localStorage.setItem('pqr_course', state.courseName);
+      localStorage.setItem('pqr_meeting', state.meetingName);
+      renderQRCode();
+    }
+
+    function generateNewSession() {
+      state.sessionCode = generateSessionCode();
+      state.sessionStatus = 'OPEN';
+      localStorage.setItem('pqr_session', state.sessionCode);
+      localStorage.setItem('pqr_status', 'OPEN');
+      document.getElementById('sessionCodeText').textContent = state.sessionCode;
+      updateSessionLockUI();
+      renderQRCode();
+      renderAttendanceTable();
+      if (state.apiUrl) {
+        pushSessionStatusToCloud();
+      }
+    }
+
+    function toggleSessionLock() {
+      state.sessionStatus = state.sessionStatus === 'OPEN' ? 'CLOSED' : 'OPEN';
+      localStorage.setItem('pqr_status', state.sessionStatus);
+      updateSessionLockUI();
+      if (state.apiUrl) {
+        pushSessionStatusToCloud();
+      }
+    }
+
+    function updateSessionLockUI() {
+      const btn = document.getElementById('sessionLockBtn');
+      if (state.sessionStatus === 'OPEN') {
+        btn.className = 'px-3.5 py-1.5 rounded-xl text-xs font-bold bg-emerald-100 text-emerald-800 hover:bg-emerald-200 transition';
+        btn.textContent = '● Sesi Dibuka';
+      } else {
+        btn.className = 'px-3.5 py-1.5 rounded-xl text-xs font-bold bg-rose-100 text-rose-800 hover:bg-rose-200 transition';
+        btn.textContent = '■ Sesi Dikunci';
+      }
+    }
+
+    async function pushSessionStatusToCloud() {
+      if (!state.apiUrl) return;
+      try {
+        await fetch(state.apiUrl, {
+          method: 'POST',
+          body: JSON.stringify({
+            action: 'setSessionStatus',
+            session: state.sessionCode,
+            status: state.sessionStatus,
+            courseName: state.courseName + ' - ' + state.meetingName
+          })
+        });
+      } catch (e) {}
+    }
+
+    async function fetchLiveAttendance() {
+      if (!state.apiUrl) return;
+      try {
+        const url = new URL(state.apiUrl);
+        url.searchParams.set('action', 'getLive');
+        url.searchParams.set('session', state.sessionCode);
+        const res = await fetch(url.toString());
+        const data = await res.json();
+        if (data.ok) {
+          const prevCount = state.attendance.filter(a => a.session === state.sessionCode).length;
+          const newCount = data.attendance.length;
+          if (newCount > prevCount) {
+            playChime();
+          }
+          // Gabungkan ke state lokal
+          const otherSessions = state.attendance.filter(a => a.session !== state.sessionCode);
+          state.attendance = [...otherSessions, ...data.attendance];
+          localStorage.setItem('pqr_attendance', JSON.stringify(state.attendance));
+          renderAttendanceTable();
+          document.getElementById('lastSyncText').textContent = 'Tersinkronisasi: ' + new Date().toTimeString().split(' ')[0];
+        }
+      } catch (err) {
+        document.getElementById('lastSyncText').textContent = 'Menunggu koneksi Google Sheets...';
+      }
+    }
+
+    function manualRefresh() {
+      if (state.apiUrl) {
+        fetchLiveAttendance();
+      } else {
+        renderAttendanceTable();
+      }
+    }
+
+    function renderAttendanceTable() {
+      const tbody = document.getElementById('attendanceTableBody');
+      const query = (document.getElementById('searchAttendanceInput').value || '').toLowerCase();
+      const sessionRecords = state.attendance.filter(a => a.session === state.sessionCode);
+
+      // Update KPI
+      const total = state.students.length;
+      const present = sessionRecords.length;
+      const absent = Math.max(0, total - present);
+      document.getElementById('statTotal').textContent = total;
+      document.getElementById('statPresent').textContent = present;
+      document.getElementById('statAbsent').textContent = absent;
+
+      const filtered = sessionRecords.filter(r =>
+        r.nama.toLowerCase().includes(query) || r.nim.toLowerCase().includes(query)
+      ).reverse(); // Terbaru di atas
+
+      if (filtered.length === 0) {
+        tbody.innerHTML = `
+          <tr>
+            <td colspan="5" class="py-10 text-center text-slate-400 text-sm">
+              Belum ada mahasiswa yang melakukan scan QR Code pada sesi <strong>${state.sessionCode}</strong>.
+            </td>
+          </tr>
+        `;
+        return;
+      }
+
+      tbody.innerHTML = filtered.map((r, idx) => `
+        <tr class="row-enter hover:bg-slate-50/80 transition">
+          <td class="py-3 px-3 text-slate-400 font-medium">${filtered.length - idx}</td>
+          <td class="py-3 px-3 font-mono-code font-bold text-slate-700">${escapeHtml(r.nim)}</td>
+          <td class="py-3 px-3 font-semibold text-slate-900">${escapeHtml(r.nama)}</td>
+          <td class="py-3 px-3 font-mono-code text-xs text-slate-500">${escapeHtml(r.timestamp)}</td>
+          <td class="py-3 px-3 text-right">
+            <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">
+              ✓ Hadir
+            </span>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    // =========================================================
+    // MANAJEMEN DAFTAR MAHASISWA
+    // =========================================================
+    function renderStudentsTable() {
+      const tbody = document.getElementById('studentsTableBody');
+      document.getElementById('tabStudentCount').textContent = state.students.length;
+      document.getElementById('statTotal').textContent = state.students.length;
+
+      if (state.students.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="4" class="py-8 text-center text-slate-400 text-xs">Daftar mahasiswa masih kosong. Tambahkan mahasiswa di atas.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = state.students.map((s, idx) => `
+        <tr class="hover:bg-slate-50">
+          <td class="py-2.5 px-3 text-slate-400 text-xs">${idx + 1}</td>
+          <td class="py-2.5 px-3 font-mono-code font-bold text-slate-700 text-xs">${escapeHtml(s.nim)}</td>
+          <td class="py-2.5 px-3 font-medium text-slate-800 text-xs">${escapeHtml(s.nama)}</td>
+          <td class="py-2.5 px-3 text-right">
+            <button onclick="removeStudent(${idx})" class="text-rose-500 hover:text-rose-700 text-xs font-bold px-2 py-1 rounded hover:bg-rose-50">
+              Hapus
+            </button>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    function addStudent() {
+      const nimEl = document.getElementById('newNimInput');
+      const nameEl = document.getElementById('newNameInput');
+      const nim = nimEl.value.trim();
+      const nama = nameEl.value.trim();
+      if (!nim || !nama) return alert('Isi NIM dan Nama Mahasiswa terlebih dahulu.');
+      if (state.students.some(s => s.nim.toLowerCase() === nim.toLowerCase())) {
+        return alert('NIM tersebut sudah ada di dalam daftar.');
+      }
+      state.students.push({ nim, nama });
+      saveStudentsLocally();
+      nimEl.value = '';
+      nameEl.value = '';
+    }
+
+    function removeStudent(index) {
+      state.students.splice(index, 1);
+      saveStudentsLocally();
+    }
+
+    function clearAllStudents() {
+      if (confirm('Hapus seluruh daftar mahasiswa saat ini agar Anda bisa memasukkan daftar baru?')) {
+        state.students = [];
+        saveStudentsLocally();
+      }
+    }
+
+    function saveStudentsLocally() {
+      localStorage.setItem('pqr_students', JSON.stringify(state.students));
+      renderStudentsTable();
+      renderAttendanceTable();
+    }
+
+    async function syncStudentsToCloud() {
+      if (!state.apiUrl) {
+        openSetupModal();
+        return;
+      }
+      const btn = document.getElementById('syncStudentsBtn');
+      btn.disabled = true;
+      btn.textContent = 'Menyimpan...';
+      try {
+        const res = await fetch(state.apiUrl, {
+          method: 'POST',
+          body: JSON.stringify({
+            action: 'syncStudents',
+            students: state.students,
+            session: state.sessionCode,
+            sessionStatus: state.sessionStatus,
+            courseName: state.courseName + ' - ' + state.meetingName
+          })
+        });
+        const data = await res.json();
+        if (data.ok) {
+          alert('Berhasil! ' + data.count + ' data mahasiswa telah tersimpan di tab "Mahasiswa" pada Google Sheets Anda.');
+        } else {
+          alert('Gagal menyimpan: ' + (data.error || 'Kesalahan tidak diketahui'));
+        }
+      } catch (err) {
+        alert('Gagal terhubung ke Google Sheets. Pastikan URL Web App sudah benar.');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = '☁️ Simpan Daftar ke Google Sheets';
+      }
+    }
+
+    // =========================================================
+    // BULK IMPORT EXCEL
+    // =========================================================
+    function openBulkModal() { document.getElementById('bulkModal').classList.remove('hidden'); }
+    function closeBulkModal() { document.getElementById('bulkModal').classList.add('hidden'); }
+
+    function processBulkImport() {
+      const raw = document.getElementById('bulkTextarea').value.trim();
+      if (!raw) return;
+      const lines = raw.split(/\r?\n/);
+      let added = 0;
+      lines.forEach(line => {
+        const parts = line.split(/\t|,|;/).map(p => p.trim()).filter(Boolean);
+        if (parts.length >= 2) {
+          const nim = parts[0];
+          const nama = parts.slice(1).join(' ');
+          if (!state.students.some(s => s.nim.toLowerCase() === nim.toLowerCase())) {
+            state.students.push({ nim, nama });
+            added++;
+          }
+        }
+      });
+      saveStudentsLocally();
+      document.getElementById('bulkTextarea').value = '';
+      closeBulkModal();
+      alert(added + ' mahasiswa baru berhasil ditambahkan! Jangan lupa klik "Simpan Daftar ke Google Sheets" jika sudah terhubung.');
+    }
+
+    // =========================================================
+    // EXPORT EXCEL (.XLSX)
+    // =========================================================
+    function exportToExcel() {
+      const sessionRecords = state.attendance.filter(a => a.session === state.sessionCode);
+      const rows = state.students.map((s, idx) => {
+        const found = sessionRecords.find(r => r.nim.toLowerCase() === s.nim.toLowerCase());
+        return {
+          'No': idx + 1,
+          'NIM': s.nim,
+          'Nama Mahasiswa': s.nama,
+          'Status Kehadiran': found ? 'Hadir' : 'Tidak Hadir',
+          'Waktu Scan': found ? found.timestamp : '-',
+          'Kode Sesi': state.sessionCode,
+          'Mata Kuliah': state.courseName,
+          'Pertemuan': state.meetingName
+        };
+      });
+
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Rekap Presensi');
+      const safeName = state.courseName.replace(/[^a-zA-Z0-9]/g, '_');
+      XLSX.writeFile(wb, `Presensi_${safeName}_${state.sessionCode}.xlsx`);
+    }
+
+    // =========================================================
+    // SETUP MODAL & HELPERS
+    // =========================================================
+    function openSetupModal() { document.getElementById('setupModal').classList.remove('hidden'); }
+    function closeSetupModal() { document.getElementById('setupModal').classList.add('hidden'); }
+
+    function saveApiUrl() {
+      const val = document.getElementById('apiUrlInput').value.trim();
+      state.apiUrl = val;
+      localStorage.setItem('pqr_api_url', val);
+      updateConnectionUI();
+      renderQRCode();
+      const fb = document.getElementById('apiStatusFeedback');
+      if (val) {
+        fb.textContent = '✓ URL disimpan! QR Code otomatis diperbarui. Silakan klik "Simpan Daftar ke Google Sheets" di tab Data Mahasiswa.';
+        syncStudentsToCloud();
+      } else {
+        fb.textContent = 'URL dikosongkan. Aplikasi berjalan dalam Mode Lokal.';
+      }
+    }
+
+    function copyAppsScriptCode() {
+      navigator.clipboard.writeText(APPS_SCRIPT_TEMPLATE).then(() => {
+        const btn = document.getElementById('copyScriptBtn');
+        btn.textContent = '✓ Tersalin!';
+        setTimeout(() => { btn.textContent = 'Salin Kode Script'; }, 2000);
+      });
+    }
+
+    function switchTab(tab) {
+      const liveBtn = document.getElementById('tabLiveBtn');
+      const stuBtn = document.getElementById('tabStudentsBtn');
+      const livePanel = document.getElementById('livePanel');
+      const stuPanel = document.getElementById('studentsPanel');
+
+      if (tab === 'live') {
+        liveBtn.className = 'px-4 py-2.5 text-sm font-bold border-b-2 border-indigo-600 text-indigo-600 transition';
+        stuBtn.className = 'px-4 py-2.5 text-sm font-bold border-b-2 border-transparent text-slate-500 hover:text-slate-800 transition';
+        livePanel.classList.remove('hidden');
+        stuPanel.classList.add('hidden');
+      } else {
+        stuBtn.className = 'px-4 py-2.5 text-sm font-bold border-b-2 border-indigo-600 text-indigo-600 transition';
+        liveBtn.className = 'px-4 py-2.5 text-sm font-bold border-b-2 border-transparent text-slate-500 hover:text-slate-800 transition';
+        stuPanel.classList.remove('hidden');
+        livePanel.classList.add('hidden');
+      }
+    }
+
+    function openStudentSimulation() {
+      window.open(buildCheckInUrl(), '_blank');
+    }
+
+    function toggleSound() {
+      state.soundEnabled = !state.soundEnabled;
+      document.getElementById('soundBtn').textContent = state.soundEnabled ? 'Suara: ON' : 'Suara: OFF';
+    }
+
+    function playChime() {
+      if (!state.soundEnabled) return;
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(880, ctx.currentTime);
+        osc.frequency.exponentialRampToValueAtTime(1318.5, ctx.currentTime + 0.12);
+        gain.gain.setValueAtTime(0.12, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.35);
+      } catch (e) {}
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+  </script>
+</body>
+</html>
